@@ -1,13 +1,14 @@
-// Left HUD: the trophy / rebirth / boost counters and a grid of window buttons under them. It sits
-// below Boxity's reserved toolbar + chat (bloxity.onReservedAreas) and wraps into more columns when
-// the screen is short.
+// Left HUD: the trophy / rebirth / boost counters and the window buttons. The buttons place
+// themselves where they block the least (see layout() below): a column under Boxity's toolbar +
+// chat, or a rail along the top on short landscape screens, with a "More" pop-up for any that
+// don't fit.
 import { anyGiftReady, canRebirth, fmt, on, rebirthProgress, state } from '../state.js'
 import { onReservedAreas } from '../bloxity.js'
 import * as audio from '../audio.js'
 import { anyDailyReady, boostPct, nextPlaytime, playtimeLeft } from '../meta.js'
 import * as icons from './icons.js'
 import { clock, h, ic, o, onTap, setHtml } from './dom.js'
-import { openId, toggleWindow } from './window.js'
+import { onWindowChange, openId, toggleWindow } from './window.js'
 
 // The gameplay HUD's Shop (src/hud/hud.js, the other half of the HUD), when it exists.
 const hudModules = import.meta.glob('../hud/hud.js')
@@ -40,6 +41,7 @@ export function createHud(closeWindows) {
   boostRow.title = 'Boost: more trophies for every other player in your server'
 
   const btns = {}
+  const order = [] // the buttons in priority order: the last ones move into "More" first
   for (const b of BUTTONS) {
     if (b.when && !b.when()) continue
     const el = h('button', 'kx-hbtn', `${ic(b.icon())}<span class="kx-lbl kx-o">${b.label}</span><span class="kx-badge kx-o">!</span><span class="kx-chip kx-o"></span>`)
@@ -47,6 +49,7 @@ export function createHud(closeWindows) {
     el.setAttribute('aria-label', b.label)
     el.addEventListener('pointerdown', (e) => e.stopPropagation()) // never a camera grab
     onTap(el, () => {
+      setMoreOpen(false)
       if (b.id === 'shop') {
         closeWindows()
         audio.click()
@@ -55,87 +58,181 @@ export function createHud(closeWindows) {
       }
       toggleWindow(b.id)
     })
-    grid.appendChild(el)
+    order.push(el)
     btns[b.id] = { el, badge: el.querySelector('.kx-badge'), chip: el.querySelector('.kx-chip') }
   }
 
-  // Placement. Normally a column under Boxity's toolbar + chat (bloxity.onReservedAreas), above the
-  // gameplay HUD's bottom bar (src/hud .hk-bottom) where that bar reaches it. When the screen is too
-  // short for two rows there (landscape phones), it moves right of the chat, under the toolbar, with
-  // the counters in a row.
+  grid.append(...order) // until the first layout() deals them out
+
+  // "More": holds the buttons that don't fit where the menu is placed, in a small pop-up grid.
+  const more = h('button', 'kx-hbtn kx-more', `${ic(icons.tiles())}<span class="kx-lbl kx-o">More</span><span class="kx-badge kx-o">!</span>`)
+  more.dataset.tint = 'more'
+  more.setAttribute('aria-label', 'More')
+  more.setAttribute('aria-expanded', 'false')
+  const moreBadge = more.querySelector('.kx-badge')
+  const pop = h('div', 'kx-root kx-morepop')
+  document.body.appendChild(pop)
+  more.addEventListener('pointerdown', (e) => e.stopPropagation())
+  pop.addEventListener('pointerdown', (e) => e.stopPropagation())
+  onTap(more, () => {
+    audio.click()
+    setMoreOpen(!pop.classList.contains('kx-on'))
+  })
+  function setMoreOpen(on) {
+    if (on === pop.classList.contains('kx-on')) return
+    pop.classList.toggle('kx-on', on)
+    more.classList.toggle('kx-active', on)
+    more.setAttribute('aria-expanded', String(on))
+    if (on) placePop()
+  }
+  function placePop() {
+    const n = pop.children.length
+    pop.style.gridTemplateColumns = `repeat(${Math.min(n, root.classList.contains('kx-rail') ? 4 : 2)}, var(--kx-btn))`
+    const r = more.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const pw = pop.offsetWidth
+    const ph = pop.offsetHeight
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+    // Rail: drops down under More. Column: opens to the right of it.
+    const rail = root.classList.contains('kx-rail')
+    const x = rail ? clamp(r.right - pw, 8, vw - pw - 8) : clamp(r.right + 10, 8, vw - pw - 8)
+    const y = rail ? clamp(r.bottom + 12, 8, vh - ph - 8) : clamp(r.bottom - ph, 8, vh - ph - 8)
+    pop.style.left = `${Math.round(x)}px`
+    pop.style.top = `${Math.round(y)}px`
+  }
+  // A tap anywhere else, or a window opening, closes it.
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (pop.classList.contains('kx-on') && !pop.contains(e.target) && !more.contains(e.target)) setMoreOpen(false)
+    },
+    true,
+  )
+  onWindowChange((id) => id && setMoreOpen(false))
+
+  // Placement, re-chosen on every resize / orientation change, as the gameplay bar grows or the egg
+  // panel opens (checked twice a second) and when the touch controls come and go. The menu stays out of Boxity's toolbar + chat
+  // (bloxity.onReservedAreas), the middle of the screen where the player stands, the gameplay
+  // bottom bar (src/hud .hk-bottom) and, on touch, the joystick's thumb corner. In order:
+  //   column  under the chat on the left, in up to 2 columns on phones (4 on big screens);
+  //   rail    one row right of the toolbar along the top edge (landscape phones), the objective
+  //           banner moves under it (--kx-rail-bottom);
+  // and when neither holds every button, whichever holds more, its last slot a "More" button.
   const coarse = matchMedia('(pointer: coarse)')
   let areas = []
   let placed = ''
-  let barTop = Infinity
-  let barLeft = Infinity
+  const docStyle = document.documentElement.style
   function layout() {
     const vw = window.innerWidth
     const vh = window.innerHeight
+    const touch = document.body.classList.contains('touch-ui')
     let below = 0
-    let right = 0
-    let toolbar = 0
+    let toolbar = null
     for (const a of areas) {
-      if (a.id === 'toolbar') toolbar = a.top + a.height
-      if (a.left < 160) {
-        below = Math.max(below, a.top + a.height)
-        right = Math.max(right, a.left + a.width)
+      if (a.id === 'toolbar' || (!toolbar && a.top <= 8 && a.left < 160)) toolbar = a
+      if (a.left < 160) below = Math.max(below, a.top + a.height)
+    }
+    // What is docked at the bottom right now: the gameplay block (it grows in the Slice Zone) and
+    // the egg panel while the player stands at an egg. The menu folds into More over them.
+    let barTop = Infinity
+    let barLeft = Infinity
+    for (const el of document.querySelectorAll('.hk-bottom, .kx-eggpanel.kx-on')) {
+      if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true })) continue
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) {
+        barTop = Math.min(barTop, r.top)
+        barLeft = Math.min(barLeft, r.left)
       }
     }
-    const btn = grid.firstElementChild?.getBoundingClientRect().height || 50
-    const gap = 6
-    const n = grid.children.length
-    const countersH = root.classList.contains('kx-beside') ? 3 * btn * 0.6 : counters.offsetHeight
-    // The bottom bar grows in the Slice Zone: lay out against the biggest it has been since the
-    // last resize, so the HUD doesn't flip between layouts as the player walks in and out.
-    const r = document.querySelector('.hk-bottom')?.getBoundingClientRect()
-    if (r && r.width > 0) {
-      barTop = Math.min(barTop, r.top)
-      barLeft = Math.min(barLeft, r.left)
+    const probe = order[0]
+    const btn = probe?.offsetWidth || 50
+    const gap = parseFloat(getComputedStyle(grid).rowGap) || 6
+    const cell = btn + gap
+    const n = order.length
+    const left0 = parseFloat(getComputedStyle(root).left) || 10
+
+    // Column: under the chat, above the bar / thumb corner, left of the player's middle third.
+    const top = Math.round(below + 10)
+    const countersH = counters.offsetHeight + (parseFloat(getComputedStyle(root).rowGap) || 6)
+    let bottomLimit = vh - Math.max(12, vh * (coarse.matches ? 0.04 : 0.1))
+    if (touch) bottomLimit = Math.min(bottomLimit, vh - Math.min(vh * 0.42, 230))
+    if (barTop < Infinity && barLeft < left0 + 2 * cell + 8) bottomLimit = Math.min(bottomLimit, barTop - 10)
+    const maxCols = Math.max(1, Math.min(4, Math.floor((vw * 0.3 - left0 + gap) / cell)))
+    const rows = Math.max(0, Math.floor((bottomLimit - top - countersH + gap) / cell))
+    const capCol = rows * maxCols
+
+    // Rail: right of the toolbar, up to the top-right touch buttons (or the edge).
+    let capRail = 0
+    let railLeft = 0
+    let railTop = 0
+    if (toolbar && toolbar.left + toolbar.width < vw * 0.6) {
+      railLeft = Math.round(toolbar.left + toolbar.width + 10)
+      railTop = Math.round(toolbar.top + Math.max(4, (toolbar.height - btn) / 2))
+      let railRight = vw - 10
+      const tt = touch && document.querySelector('.touch-top')?.getBoundingClientRect()
+      if (tt && tt.width > 0 && tt.top < railTop + btn) railRight = Math.min(railRight, tt.left - 10)
+      capRail = Math.max(0, Math.floor((railRight - railLeft + gap) / cell))
     }
-    const bar = barTop < Infinity ? { top: barTop, left: barLeft } : null
-    const hasBar = !!bar
-    const top = below + 10
-    let bottom = coarse.matches ? Math.min(150, vh * 0.3) : vh * 0.14
-    let rows = Math.floor((vh - top - bottom - countersH - gap + gap) / (btn + gap))
-    // The columns this needs would run under the bar: stop above it instead.
-    const cols = Math.ceil(n / Math.max(1, rows))
-    const gridBottom = top + countersH + Math.ceil(n / cols) * (btn + gap)
-    if (hasBar && 12 + cols * (btn + gap) > bar.left && gridBottom > bar.top - 8) {
-      bottom = vh - bar.top + 10
-      rows = Math.floor((vh - top - bottom - countersH) / (btn + gap))
-    }
-    let key
-    if (rows >= 2 && Math.ceil(n / rows) <= 4) {
-      key = `col|${top}|${Math.round(bottom)}`
-      if (key === placed) return
-      root.classList.remove('kx-beside')
-      root.style.setProperty('--kx-hud-top', `${top}px`)
-      root.style.setProperty('--kx-hud-bottom', `${Math.round(bottom)}px`)
-      root.style.removeProperty('--kx-hud-left')
-    } else {
-      const left = Math.min(right + 10, vw - 4 * (btn + gap) - 10)
-      key = `beside|${toolbar}|${left}`
-      if (key === placed) return
-      root.classList.add('kx-beside')
-      root.style.setProperty('--kx-hud-top', `${toolbar + 8}px`)
-      root.style.setProperty('--kx-hud-left', `${Math.round(left)}px`)
-    }
+
+    let mode = 'col'
+    if (capCol < n && capRail >= n) mode = 'rail'
+    else if (capCol < n && capRail > capCol) mode = 'rail'
+    const cap = Math.max(2, mode === 'rail' ? capRail : capCol)
+    const shown = cap >= n ? n : cap - 1 // buttons on screen; the rest go in More
+    const cols = mode === 'rail' ? shown + (shown < n ? 1 : 0) : Math.min(maxCols, Math.ceil((shown + (shown < n ? 1 : 0)) / Math.max(1, rows)))
+
+    const key = `${mode}|${shown}|${cols}|${top}|${Math.round(bottomLimit)}|${railLeft}|${railTop}`
+    if (key === placed) return
     placed = key
-    // The egg panel (hatch.js) stays clear of this column on wide enough screens.
-    // (Measure the buttons: the root box itself is wider than what it draws.)
+    setMoreOpen(false)
+
+    // Deal the buttons out: the first `shown` on screen, the rest into More.
+    grid.replaceChildren(...order.slice(0, shown), ...(shown < n ? [more] : []))
+    pop.replaceChildren(...order.slice(shown))
+    grid.style.gridTemplateColumns = `repeat(${cols}, var(--kx-btn))`
+
+    root.classList.toggle('kx-rail', mode === 'rail')
+    root.style.setProperty('--kx-hud-top', `${top}px`)
+    root.style.setProperty('--kx-hud-bottom', `${Math.round(vh - bottomLimit)}px`)
+    if (mode === 'rail') {
+      root.style.setProperty('--kx-rail-left', `${railLeft}px`)
+      root.style.setProperty('--kx-rail-top', `${railTop}px`)
+      docStyle.setProperty('--kx-rail-bottom', `${railTop + btn + 8}px`)
+    } else {
+      docStyle.setProperty('--kx-rail-bottom', '0px')
+    }
+    // The egg panel (hatch.js) stays clear of the column on wide enough screens.
     let right2 = 0
-    for (const el of grid.children) right2 = Math.max(right2, el.getBoundingClientRect().right)
-    document.documentElement.style.setProperty('--kx-hud-clear', root.classList.contains('kx-beside') || vw < 600 ? '0px' : `${Math.round(right2 + 12)}px`)
+    if (mode === 'col') for (const el of grid.children) right2 = Math.max(right2, el.getBoundingClientRect().right)
+    docStyle.setProperty('--kx-hud-clear', mode === 'rail' || vw < 600 ? '0px' : `${Math.round(right2 + 12)}px`)
+    updateMore()
+  }
+  // More shows a badge when anything inside it wants attention.
+  function updateMore() {
+    let alert = false
+    for (const el of pop.children) {
+      if (el.querySelector('.kx-badge.kx-show, .kx-chip.kx-ready')) alert = true
+    }
+    moreBadge.classList.toggle('kx-show', alert)
   }
   onReservedAreas((a) => {
     areas = a
     layout()
   })
   coarse.addEventListener?.('change', layout)
-  window.addEventListener('resize', () => {
-    barTop = barLeft = Infinity
-    layout()
-  })
+  const relayout = () => layout()
+  window.addEventListener('resize', relayout)
+  window.visualViewport?.addEventListener('resize', relayout)
+  // The touch controls showing or hiding (touch.js toggles body.touch-ui) changes the thumb corner.
+  let wasTouch = document.body.classList.contains('touch-ui')
+  new MutationObserver(() => {
+    const t = document.body.classList.contains('touch-ui')
+    if (t !== wasTouch) {
+      wasTouch = t
+      relayout()
+    }
+  }).observe(document.body, { attributes: true, attributeFilter: ['class'] })
   const setBottom = layout // re-run from the tick: the bottom bar can appear or change size
 
   // Counters: number pops when it changes.
@@ -173,6 +270,7 @@ export function createHud(closeWindows) {
       btns.rebirth.chip.classList.toggle('kx-ready', ready)
       setHtml(btns.rebirth.chip, ready ? 'READY' : `${Math.floor(rebirthProgress() * 100)}%`)
     }
+    updateMore()
   }
   on('changed', update)
   on('trophies', update)
@@ -188,7 +286,7 @@ export function createHud(closeWindows) {
       if (acc < 0.5) return
       acc = 0
       update()
-      setBottom() // the bottom bar can appear or change height after load
+      setBottom() // the bottom bar / egg panel can appear or change height
     },
   }
 }

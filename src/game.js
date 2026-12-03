@@ -15,7 +15,7 @@ import { createSliceZone } from './slicezone.js'
 import { createDive } from './dive.js'
 import { createGuide } from './guide.js'
 import { boardRows } from './boards.js'
-import { net } from './net.js'
+import { net, send } from './net.js'
 import { createPets, createTrail } from './companions.js'
 import { createHud } from './hud/hud.js'
 import { fireSpots } from './props.js'
@@ -153,8 +153,9 @@ export function createGame({ scene, camera, particles }) {
         autoClock = GAME.autoSliceGap
       },
     }
-    const go = () =>
-      lucky
+    const go = () => {
+      send('slice', { depth: cutTo }) // the others see this player dive in (remotePlayers.js / remoteDive.js)
+      return lucky
         ? slicer.slice(cutTo, opts)
         : dive.start(cutTo, {
           ...opts,
@@ -162,6 +163,7 @@ export function createGame({ scene, camera, particles }) {
           back: () => player.renderPosition, // lands wherever the player now stands
           setHeld: (visible) => held && (held.visible = visible),
         })
+    }
     if (lucky) lucky.play(go)
     else go()
   }

@@ -3,6 +3,7 @@ import { CAMERA, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
 import { installTouch } from './touch.js'
+import { frameAboveHud } from './hudframe.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn } from './player.js'
 import { setCameraSensitivity, syncYawToPlayer, update as updateCamera } from './camera.js'
 import { isFirstPerson, onModeChanged, toggleMode } from './modes.js'
@@ -128,7 +129,10 @@ let generation = 0
 let avatarReady = false
 let character = null // { group, custom, dispose } (avatar/look.js)
 let emote = null
-const remote = createRemotePlayers(scene, particles)
+const remote = createRemotePlayers(scene, particles, {
+  slicer: game.slicer,
+  stackBusy: () => game.dive.active || game.slicer.active || game.rare.active, // the local player's slice owns the layers
+})
 
 function setAvatar(next) {
   if (avatar) playerGroup.remove(avatar)
@@ -281,6 +285,8 @@ renderer.setAnimationLoop(() => {
     game.rare.blend(camera) // eases out of the rare-slice cutscene
     intro.blend(camera) // eases out of the intro's last shot
   }
+  // Keeps the character drawn above the bottom HUD on short screens (hudframe.js).
+  frameAboveHud(camera, dt, isFirstPerson() || game.dive.pose.active ? null : playerGroup.position, intro.ownsCamera || game.rare.ownsCamera)
   particles.update(dt * game.dive.timeScale, elapsed) // slow motion in the dive's FIRST CUT close-up
   world.update(dt, elapsed)
   lighting.update(dt, playerGroup.position)
