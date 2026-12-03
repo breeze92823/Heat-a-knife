@@ -72,7 +72,8 @@ body.touch-ui kbd {
 /* --- Top centre ------------------------------------------------------------------ */
 .hk-top {
   position: absolute;
-  top: calc(var(--hk-top) + var(--safe-t));
+  /* Under the left HUD's top rail when it is placed there (ui/hud.js sets --kx-rail-bottom). */
+  top: calc(max(var(--hk-top), var(--kx-rail-bottom, 0px)) + var(--safe-t));
   left: 50%;
   transform: translateX(-50%);
   width: min(92vw, 720px);
@@ -651,6 +652,10 @@ body.touch-ui kbd {
 .hk-modal.on {
   display: flex;
 }
+/* The Shop window covers the left HUD (src/ui, also z-index 20) and the touch controls. */
+.hk-root:has(.hk-modal.on) {
+  z-index: 45;
+}
 .hk-window {
   --c: #ff4a6a;
   width: min(94vw, 680px);
@@ -779,6 +784,14 @@ body.touch-ui kbd {
   }
 }
 
+/* Tablets / big touch screens: the bar fits between the joystick and the JUMP cluster
+   (touch.css sizes: cluster = jump + side + 12px, inset by its pad). */
+@media (min-width: 641px) {
+  body.touch-ui .hk-bottom {
+    width: min(56vw, 640px, calc(100vw - 2 * (clamp(72px, 20vmin, 100px) + clamp(52px, 14vmin, 70px) + 12px + clamp(12px, 3vmin, 24px) + 10px)));
+  }
+}
+
 /* --- Small screens ------------------------------------------------------------------------------- */
 /* Phones in portrait: the joystick and jump cluster own the bottom corners, so lift the bar above them. */
 @media (max-width: 640px) {
@@ -786,7 +799,7 @@ body.touch-ui kbd {
   .hk-top {
     left: auto;
     right: calc(var(--safe-r) + 8px);
-    top: calc(var(--safe-t) + 68px);
+    top: calc(var(--safe-t) + max(68px, var(--kx-rail-bottom, 0px)));
     transform: none;
     width: min(50vw, 230px);
     align-items: flex-end;
@@ -812,6 +825,20 @@ body.touch-ui kbd {
   }
   .hk-right {
     top: 38%;
+  }
+  /* Slice Zone: SLICE! and its toggle share a row with the luck meter under them, so the bottom
+     block stays short enough to leave the character in view (hudframe.js lifts the picture too). */
+  .in-slice .hk-slice {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 12px;
+  }
+  .in-slice .hk-slice .hkr-luck {
+    flex-basis: 100%;
+  }
+  .hk-slice-btn {
+    font-size: calc(var(--u) * 2.7);
   }
 }
 /* Phones in landscape: short screen, keep the bottom block compact. */
@@ -840,5 +867,20 @@ body.touch-ui kbd {
   .hk-leave {
     font-size: calc(var(--u) * 1.6);
     min-height: 40px;
+  }
+  /* Landscape phones with touch controls: the pass buttons and sound go in one row under the
+     top-right touch buttons, so the CAM / RUN / JUMP cluster keeps the lower right to itself. */
+  body.touch-ui .hk-right {
+    top: calc(var(--safe-t) + clamp(12px, 3vmin, 24px) + 54px);
+    transform: none;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  body.touch-ui .hk-pass {
+    --size: 54px;
+  }
+  body.touch-ui .hk-round {
+    margin-top: 5px;
   }
 }

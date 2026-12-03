@@ -570,44 +570,8 @@ export function createDive({ scene, particles, slicer }) {
     }
   }
 
-  // --- Body pose (an animator.overlay layer over the avatar's own animation) ---------------------------
-  const P = {
-    crouch: { ArmR1: [0.9, 0, -0.25], ArmL1: [0.9, 0, 0.25], ArmR2: [0.5], ArmL2: [0.5], LegL1: [-0.9], LegR1: [-0.9], LegL2: [1.5], LegR2: [1.5], Spine1: [0.4], Neck1: [-0.3] },
-    tuck: { ArmR1: [-2.9, 0, -0.15], ArmL1: [-2.9, 0, 0.15], ArmR2: [0.2], ArmL2: [0.2], LegL1: [-1.7], LegR1: [-1.7], LegL2: [2.1], LegR2: [2.1], Spine1: [0.55], Neck1: [0.2] },
-    dive: { ArmR1: [-3.0, 0, -0.32], ArmL1: [-3.0, 0, 0.32], ArmR2: [0], ArmL2: [0], LegL1: [0.05], LegR1: [0.05], LegL2: [0.1], LegR2: [0.1], Spine1: [-0.05], Neck1: [-0.35] },
-    land: { ArmR1: [-0.6, 0, -0.5], ArmL1: [-0.6, 0, 0.5], ArmR2: [0.4], ArmL2: [0.4], LegL1: [-0.5], LegR1: [-0.5], LegL2: [0.9], LegR2: [0.9], Spine1: [0.25], Neck1: [0] },
-  }
-  const shown = new Float32Array(Object.keys(BONE_INDEX).length * 3)
-  let kick = 0
   // Wraps the game's own overlay (knife hold, swings): the dive pose blends over it.
-  function overlay(base) {
-    return (out, dt) => {
-      base?.(out, dt)
-      if (poseW <= 0) return
-      kick += dt
-      const goal = P[poseKind === 'stuck' ? 'dive' : poseKind]
-      const ease = 1 - Math.exp(-16 * dt)
-      const w = smooth(poseW)
-      for (const bone in goal) {
-        const at = BONE_INDEX[bone] * 3
-        const [x, y = 0, z = 0] = goal[bone]
-        let gx = x
-        // Stuck: the legs kick and flail in the air.
-        if (poseKind === 'stuck' && bone.startsWith('Leg')) {
-          const side = bone[3] === 'L' ? 1 : -1
-          gx = bone.endsWith('1') ? Math.sin(kick * 15) * 0.65 * side - 0.15 : 0.5 + Math.sin(kick * 15 + side) * 0.45
-        }
-        shown[at] += (gx - shown[at]) * ease
-        shown[at + 1] += (y - shown[at + 1]) * ease
-        shown[at + 2] += (z - shown[at + 2]) * ease
-        const v = out.rotations
-        v[at] += (shown[at] - v[at]) * w
-        v[at + 1] += (shown[at + 1] - v[at + 1]) * w
-        v[at + 2] += (shown[at + 2] - v[at + 2]) * w
-      }
-      if (poseKind === 'crouch') out.bobY = lerp(out.bobY, -0.28, w)
-    }
-  }
+  const overlay = (base) => divePose(base, () => (poseW > 0 ? { w: poseW, kind: poseKind } : null))
 
   return {
     start,
@@ -621,5 +585,48 @@ export function createDive({ scene, particles, slicer }) {
     get timeScale() {
       return timeScale
     },
+  }
+}
+
+// --- Body pose (an animator.overlay layer over the avatar's own animation) ---------------------------
+// Bone goals per pose kind; 'stuck' is the dive pose with kicking legs.
+const POSES = {
+  crouch: { ArmR1: [0.9, 0, -0.25], ArmL1: [0.9, 0, 0.25], ArmR2: [0.5], ArmL2: [0.5], LegL1: [-0.9], LegR1: [-0.9], LegL2: [1.5], LegR2: [1.5], Spine1: [0.4], Neck1: [-0.3] },
+  tuck: { ArmR1: [-2.9, 0, -0.15], ArmL1: [-2.9, 0, 0.15], ArmR2: [0.2], ArmL2: [0.2], LegL1: [-1.7], LegR1: [-1.7], LegL2: [2.1], LegR2: [2.1], Spine1: [0.55], Neck1: [0.2] },
+  dive: { ArmR1: [-3.0, 0, -0.32], ArmL1: [-3.0, 0, 0.32], ArmR2: [0], ArmL2: [0], LegL1: [0.05], LegR1: [0.05], LegL2: [0.1], LegR2: [0.1], Spine1: [-0.05], Neck1: [-0.35] },
+  land: { ArmR1: [-0.6, 0, -0.5], ArmL1: [-0.6, 0, 0.5], ArmR2: [0.4], ArmL2: [0.4], LegL1: [-0.5], LegR1: [-0.5], LegL2: [0.9], LegR2: [0.9], Spine1: [0.25], Neck1: [0] },
+}
+// An animator.overlay that blends the dive pose over `base`. read() -> { w (0..1), kind } or null
+// (no dive). Used by the local dive and by other players' dives (remoteDive.js).
+export function divePose(base, read) {
+  const shown = new Float32Array(Object.keys(BONE_INDEX).length * 3)
+  let kick = 0
+  return (out, dt) => {
+    base?.(out, dt)
+    const s = read()
+    if (!s || s.w <= 0) return
+    kick += dt
+    const kind = s.kind
+    const goal = POSES[kind === 'stuck' ? 'dive' : kind]
+    const ease = 1 - Math.exp(-16 * dt)
+    const w = smooth(s.w)
+    for (const bone in goal) {
+      const at = BONE_INDEX[bone] * 3
+      const [x, y = 0, z = 0] = goal[bone]
+      let gx = x
+      // Stuck: the legs kick and flail in the air.
+      if (kind === 'stuck' && bone.startsWith('Leg')) {
+        const side = bone[3] === 'L' ? 1 : -1
+        gx = bone.endsWith('1') ? Math.sin(kick * 15) * 0.65 * side - 0.15 : 0.5 + Math.sin(kick * 15 + side) * 0.45
+      }
+      shown[at] += (gx - shown[at]) * ease
+      shown[at + 1] += (y - shown[at + 1]) * ease
+      shown[at + 2] += (z - shown[at + 2]) * ease
+      const v = out.rotations
+      v[at] += (shown[at] - v[at]) * w
+      v[at + 1] += (shown[at + 1] - v[at + 1]) * w
+      v[at + 2] += (shown[at + 2] - v[at + 2]) * w
+    }
+    if (kind === 'crouch') out.bobY = lerp(out.bobY, -0.28, w)
   }
 }

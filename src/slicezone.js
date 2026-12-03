@@ -220,7 +220,7 @@ export function createSliceZone(scene, particles) {
   }
 
   // opts: { squash (how squeezed it was), dur (s the blade spends in it), entered (the press already
-  // played the food's entry sound) }.
+  // played the food's entry sound), quiet (no cut sound: another player's dive far away) }.
   function splitLayer(i, opts = {}) {
     const l = layers[i]
     l.state = 'opening'
@@ -235,10 +235,10 @@ export function createSliceZone(scene, particles) {
     for (let k = 0; k < 3; k++) particles.emit('crumb', cx + (Math.random() - 0.5) * SIZE, l.y + H * 0.4, cz, 6, { c0: col, c1: col, spread: 6 })
     if (l.def) {
       foodFx.split(l)
-      foodAudio.cut(l.layer.id, opts.dur ?? 0.15, !opts.entered)
+      if (!opts.quiet) foodAudio.cut(l.layer.id, opts.dur ?? 0.15, !opts.entered)
     } else {
       particles.emit('spark', cx - 2, l.y + H * 0.4, cz, 4, { c0: '#ffffff', c1: '#ffb020' })
-      audio.cut(l.layer.sound, i)
+      if (!opts.quiet) audio.cut(l.layer.sound, i)
     }
   }
 
@@ -401,6 +401,8 @@ export function createSliceZone(scene, particles) {
     },
     // How far apart layer i's cut faces are right now (m).
     gap: (i) => (layers[i] && layers[i].state !== 'whole' ? layers[i].open * FOOD_FX_COMMON.open * 2 : 0),
+    // Whether layer i is parted (or still closing).
+    isOpen: (i) => !!layers[i] && layers[i].state !== 'whole',
     // The layer's food juice settings (FOOD_FX), or undefined.
     food: (i) => layers[i]?.def,
     closeLayers() {

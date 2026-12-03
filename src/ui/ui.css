@@ -2,6 +2,7 @@
    Playtime Rewards, Settings, Items. Classes are prefixed kx- so they never meet src/hud/. */
 .kx-root {
   --kx-u: clamp(9px, 1.55vmin, 15px); /* one "unit": every size below scales with the screen */
+  --kx-btn: clamp(46px, calc(var(--kx-u) * 5.2), 70px); /* a menu button (>= 44px tap target) */
   --kx-outline: #14100c;
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
@@ -56,24 +57,37 @@
   gap: calc(var(--kx-u) * 0.7);
   pointer-events: none;
 }
-/* Right of Boxity's chat (short landscape screens): counters in a row, buttons in rows of 4. */
-.kx-hud.kx-beside {
-  left: var(--kx-hud-left, 280px);
+/* Rail (short landscape screens, ui/hud.js layout()): the buttons in one row along the top, right
+   of Boxity's toolbar; the counters stay under the chat. */
+.kx-hud.kx-rail {
   bottom: auto;
 }
-.kx-beside .kx-counters {
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: calc(var(--kx-u) * 1.2);
+.kx-rail .kx-buttons {
+  position: fixed;
+  left: var(--kx-rail-left, 340px);
+  top: var(--kx-rail-top, 8px);
 }
-.kx-beside .kx-counter {
-  font-size: calc(var(--kx-u) * 1.9);
+/* "More" and its pop-up grid of the buttons that didn't fit. */
+.kx-hbtn[data-tint='more'] { background: linear-gradient(160deg, #ffffff, #b9c4d4); }
+.kx-morepop {
+  position: fixed;
+  z-index: 30;
+  display: none;
+  gap: calc(var(--kx-u) * 0.7);
+  padding: calc(var(--kx-u) * 1.1);
+  border: 3px solid var(--kx-outline);
+  border-radius: 12px;
+  background: rgba(36, 52, 74, 0.92);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+  touch-action: manipulation;
 }
-.kx-beside .kx-buttons {
-  flex: none;
-  grid-auto-flow: row;
-  grid-template-rows: none;
-  grid-template-columns: repeat(4, var(--kx-btn));
+.kx-morepop.kx-on {
+  display: grid;
+  animation: kx-win-in 0.16s ease-out;
+}
+.kx-reduced .kx-morepop.kx-on {
+  animation: none;
 }
 .kx-counters {
   display: flex;
@@ -108,17 +122,29 @@
   35% { transform: scale(1.22); }
   100% { transform: scale(1); }
 }
+/* Short or narrow screens: the counters wrap into two short lines under the chat. */
+@media (max-height: 520px), (max-width: 600px) {
+  .kx-counters {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--kx-u) * 0.4) calc(var(--kx-u) * 1.2);
+    max-width: min(30vw, 170px);
+  }
+  .kx-counter {
+    font-size: calc(var(--kx-u) * 2);
+  }
+}
 
+/* Columns are set by ui/hud.js layout(); buttons fill row by row. */
 .kx-buttons {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: none;
   display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(auto-fill, var(--kx-btn));
-  grid-auto-columns: var(--kx-btn);
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, var(--kx-btn));
+  grid-auto-rows: var(--kx-btn);
   gap: calc(var(--kx-u) * 0.5);
   align-content: start;
-  --kx-btn: clamp(46px, calc(var(--kx-u) * 5.2), 70px);
 }
 .kx-hbtn {
   position: relative;
@@ -1133,10 +1159,6 @@
 
 /* --- Narrow / short screens ---------------------------------------------------------------------- */
 @media (max-width: 600px) {
-  .kx-eggpanel {
-    width: 96vw;
-    top: 42%;
-  }
   .kx-win {
     width: 100%;
   }
@@ -1200,11 +1222,17 @@
 .kx-eggpanel {
   position: fixed;
   left: 50%;
-  top: 46%;
+  /* Docked just above the gameplay bottom block (hudframe.js sets --hk-bottom-clear), so the player
+     stays in view above it (hudframe.js lifts the picture over the panel too). */
+  bottom: max(calc(var(--safe-b) + 8px), var(--hk-bottom-clear, 18vh));
   z-index: 25;
   /* Clear of the left HUD on both sides (hud.js sets --kx-hud-clear); phones use the width below. */
-  width: min(94vw, 720px, max(60vw, calc(100vw - 2 * var(--kx-hud-clear, 0px))));
-  transform: translate(-50%, -50%) scale(0.92);
+  width: min(94vw, 680px, max(60vw, calc(100vw - 2 * var(--kx-hud-clear, 0px))));
+  max-height: calc(100dvh - var(--hk-bottom-clear, 18vh) - var(--kx-rail-bottom, 0px) - 12px);
+  overflow-y: auto;
+  translate: -50% 0;
+  transform: scale(0.92);
+  transform-origin: 50% 100%;
   padding: calc(var(--kx-u) * 1.2) calc(var(--kx-u) * 1.6) calc(var(--kx-u) * 1.6);
   border: 3px solid var(--kx-outline);
   border-radius: 8px;
@@ -1217,7 +1245,7 @@
 .kx-eggpanel.kx-on {
   display: block;
   opacity: 1;
-  transform: translate(-50%, -50%) scale(1);
+  transform: scale(1);
   animation: kx-win-in 0.2s ease-out;
 }
 .kx-ep-title {
@@ -1308,6 +1336,67 @@
   font-style: normal;
   line-height: 1.45em;
   text-align: center;
+}
+
+/* Phones in portrait: full width, a little shorter. */
+@media (max-width: 600px) {
+  .kx-eggpanel {
+    width: 96vw;
+  }
+  .kx-ep-title {
+    font-size: 24px;
+  }
+  .kx-ep-cards {
+    margin-top: 6px;
+  }
+  .kx-ep-btn {
+    min-height: 50px;
+    font-size: 17px;
+  }
+}
+@media (max-height: 520px) {
+  /* Landscape phones: a short egg panel on the bottom edge; the level bar steps aside while it's up. */
+  .kx-eggpanel {
+    width: min(60vw, 500px);
+    bottom: calc(var(--safe-b) + 6px);
+    max-height: calc(100dvh - var(--kx-rail-bottom, 0px) - 12px);
+    padding: 4px 10px 8px;
+  }
+  body:has(.kx-eggpanel.kx-on) .hk-bottom {
+    visibility: hidden;
+  }
+  .kx-ep-title {
+    font-size: 19px;
+  }
+  .kx-ep-cards {
+    margin-top: 3px;
+    gap: 6px;
+  }
+  .kx-ep-card {
+    aspect-ratio: 1.5;
+  }
+  .kx-ep-card .kx-petimg {
+    width: auto;
+    height: 80%;
+    margin: 2% auto 0;
+  }
+  .kx-ep-pct {
+    bottom: 3%;
+    font-size: 15px;
+  }
+  .kx-ep-info {
+    min-height: 0;
+    margin-top: 2px;
+    font-size: 12px;
+  }
+  .kx-ep-btns {
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .kx-ep-btn {
+    min-height: 44px;
+    font-size: 15px;
+  }
 }
 
 /* --- Hatch overlay (hatch.js) ------------------------------------------------------------------- */

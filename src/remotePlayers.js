@@ -1,7 +1,7 @@
 // The other players in this server: sends our pose, gear, Bloxity look and emotes (backend
-// presence.ts), draws everyone else from the roster with their look, knife, pets, trail, name and
-// emotes, tells the portal who is here (friend-join toasts) and marks the player's Boxity friends. Chat bubbles find characters through groupFor().
-import { Group, Vector3 } from 'three'
+// presence.ts), draws everyone else from the roster with their look, knife, pets, trail, name,
+// emotes and slices (their dive into the stack, remoteDive.js), tells the portal who is here (friend-join toasts) and marks the player's Boxity friends. Chat bubbles find characters through groupFor().
+import { Euler, Group, Vector3 } from 'three'
 import { COARSE_POINTER, EGGS, KNIVES, RARITIES, REMOTE, SUN_SPLITTER, TRAILS } from './config.js'
 import { createPets, createTrail } from './companions.js'
 import * as bloxity from './bloxity.js'
@@ -14,12 +14,14 @@ import { armOverlay, attachKnife } from './wielder.js'
 import { disposeAnimator, makeAnimator } from './avatar/animator.js'
 import { buildCharacter } from './avatar/look.js'
 import { createEmotePlayer } from './avatar/emotes.js'
+import { createRemoteDiver } from './remoteDive.js'
 
 const knifeIds = new Set([...KNIVES.map((k) => k.id), SUN_SPLITTER.id])
 const rarities = Object.keys(RARITIES)
 const petById = new Map(EGGS.flatMap((egg) => egg.flames).map((info) => [info.id, { info, rarityIndex: rarities.indexOf(info.rarity) }]))
 const petList = (ids) => ids.split(',').map((id) => petById.get(id)).filter(Boolean).slice(0, COARSE_POINTER ? REMOTE.mobilePets : REMOTE.pets)
 const round = (v) => Math.round(v * 100) / 100
+const landing = new Euler()
 
 function parseLook(json) {
   try {
@@ -34,7 +36,8 @@ function localLookJson() {
   return l ? JSON.stringify({ e: l.equipped, p: l.proportions, o: l.outfit }) : ''
 }
 
-export function createRemotePlayers(scene, particles) {
+// slicer: the slice zone (slicezone.js); stackBusy() -> the local player is slicing (the layers are theirs).
+export function createRemotePlayers(scene, particles, { slicer, stackBusy } = {}) {
   const others = new Map() // sessionId -> entry
   const seen = new Set() // sessionIds already announced to the portal
   let room = null
@@ -61,6 +64,7 @@ export function createRemotePlayers(scene, particles) {
     e.gone = true
     disposeAnimator(e.animator)
     e.character?.dispose()
+    e.diver?.dispose()
     e.pets.setPets([])
     e.trail.dispose()
     e.name?.material.map?.dispose()
@@ -89,9 +93,10 @@ export function createRemotePlayers(scene, particles) {
       e.character?.dispose()
       e.character = character
       e.group.add(character.group)
-      if (knifeIds.has(p.knife)) attachKnife(character.group, buildKnife(p.knife, { shadows: false }), 1.45)
+      e.held = knifeIds.has(p.knife) ? attachKnife(character.group, buildKnife(p.knife, { shadows: false }), 1.45) : null
+      if (e.held) e.held.visible = !e.diving
       e.animator = makeAnimator(character.group)
-      if (e.animator) e.animator.overlay = armOverlay({ swing: 0 })
+      if (e.animator) e.animator.overlay = e.diver ? e.diver.overlay(armOverlay({ swing: 0 })) : armOverlay({ swing: 0 })
       e.emote = createEmotePlayer(character.group)
       e.emoteSeq = -1
       e.key = key
@@ -128,8 +133,9 @@ export function createRemotePlayers(scene, particles) {
     if (avatar !== sent.avatar) send('setAvatar', { avatar: (sent.avatar = avatar) })
   }
 
-  // Their equipped pets hop along behind them and their trail follows.
-  function accompany(e, p, dt, t, jumped) {
+  // Their equipped pets hop along behind them and their trail follows. pos: where the pets gather
+  // (where they stand, also while they dive).
+  function accompany(e, p, dt, t, jumped, pos = e.group.position) {
     if (e.petIds !== p.pets) {
       e.petIds = p.pets
       e.pets.setPets(petList(p.pets))
@@ -138,8 +144,31 @@ export function createRemotePlayers(scene, particles) {
       e.trailId = p.trail
       e.trail.setColors(TRAILS.find((x) => x.id === p.trail)?.colors ?? null) // also restarts the ribbon
     }
-    e.pets.update(dt, t, e.group.position, e.group.rotation.y)
+    e.pets.update(dt, t, pos, e.group.rotation.y)
     e.trail.update(dt, e.group.position)
+  }
+
+  // Plays their dive while it runs: the character follows the diver, the held knife and name hide
+  // (the diver carries the big knife), the pets wait where they stand. Returns whether it is playing.
+  function dive(e, p, dt, t) {
+    const on = !!e.diver?.update(dt, t, target)
+    if (on !== e.diving) {
+      e.diving = on
+      if (e.held) e.held.visible = !on
+      if (e.name) e.name.visible = !on
+      if (on) e.emote?.stop()
+      else {
+        e.group.position.copy(target)
+        e.group.rotation.set(0, landing.setFromQuaternion(e.diver.quaternion, 'YXZ').y, 0) // upright, keeping the landing heading
+      }
+    }
+    if (!on) return false
+    e.group.position.copy(e.diver.position)
+    e.group.quaternion.copy(e.diver.quaternion)
+    e.group.visible = true
+    accompany(e, p, dt, t, false, target)
+    e.animator?.update(dt, { grounded: true, speed: 0, verticalVelocity: 0, turn: 0 })
+    return true
   }
 
   function update(dt, t) {
@@ -159,7 +188,8 @@ export function createRemotePlayers(scene, particles) {
       let e = others.get(sid)
       if (!e) {
         if (others.size >= (COARSE_POINTER ? REMOTE.mobileMax : REMOTE.max)) return
-        e = { group: new Group(), placed: false, boxityId: '', pets: createPets(scene, particles), petIds: '', trail: createTrail(scene), trailId: '' }
+        e = { group: new Group(), placed: false, boxityId: '', pets: createPets(scene, particles), petIds: '', trail: createTrail(scene), trailId: '', sliceSeq: p.sliceSeq, diving: false }
+        if (slicer) e.diver = createRemoteDiver({ scene, particles, slicer, stackBusy: stackBusy ?? (() => false), listener: () => player.renderPosition })
         e.group.visible = false
         scene.add(e.group)
         others.set(sid, e)
@@ -181,6 +211,12 @@ export function createRemotePlayers(scene, particles) {
       void dress(e, p)
       if (!p.x && !p.y && !p.z) return // no pose yet
       target.set(p.x, p.y, p.z)
+      // A new slice: they dive into the stack from where they stand (only drawn: it pays nothing here).
+      if (e.sliceSeq !== p.sliceSeq) {
+        e.sliceSeq = p.sliceSeq
+        if (e.diver && e.character && e.placed) e.diver.start(p.sliceDepth, knifeIds.has(p.knife) ? p.knife : 'butter', e.group.position)
+      }
+      if (dive(e, p, dt, t)) return
       const jumped = !e.placed || e.group.position.distanceTo(target) > REMOTE.snap
       if (jumped) e.group.position.copy(target)
       else e.group.position.lerp(target, 1 - Math.exp(-REMOTE.follow * dt))

@@ -142,6 +142,14 @@ export function shop() {
   </g><path d="M19 7 15 23M32 7v16M45 7l4 16" stroke="#fff" stroke-width="4"/>`)
 }
 
+// Four tiles: the "More" button that holds the menu buttons that don't fit on screen.
+export function tiles() {
+  return svg(`<g stroke="${O}" stroke-width="3.5" stroke-linejoin="round">
+    <rect x="8" y="8" width="21" height="21" rx="5" fill="#ffd23a"/><rect x="35" y="8" width="21" height="21" rx="5" fill="#5ac8ff"/>
+    <rect x="8" y="35" width="21" height="21" rx="5" fill="#ff6a9a"/><rect x="35" y="35" width="21" height="21" rx="5" fill="#7ae05a"/>
+  </g>`)
+}
+
 export function question() {
   return svg(`<path d="M22 22c0-7 5-12 11-12s11 4 11 10c0 9-10 9-10 18" fill="none" stroke="${O}" stroke-width="11" stroke-linecap="round"/><path d="M22 22c0-7 5-12 11-12s11 4 11 10c0 9-10 9-10 18" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round"/><circle cx="34" cy="52" r="6" fill="#fff" stroke="${O}" stroke-width="3.5"/>`)
 }
