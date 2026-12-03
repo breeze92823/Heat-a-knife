@@ -139,7 +139,8 @@ export function landColliders() {
 }
 
 // The sea around the land and the clouds in the sky.
-export function createWorld(scene) {
+// withSea = false: the valley build (valley.js) surrounds the island with hills instead.
+export function createWorld(scene, { withSea = true } = {}) {
   // Sea: physical material, two scrolling ripple layers, slightly see-through.
   const ripples = paintWaterNormal()
   const normalA = toTexture(ripples, { repeat: WATER.size / 14 })
@@ -163,7 +164,8 @@ export function createWorld(scene) {
   sea.rotation.x = -Math.PI / 2
   sea.position.y = WATER.level
   sea.receiveShadow = true
-  scene.add(sea, makeClouds())
+  if (withSea) scene.add(sea)
+  scene.add(makeClouds())
 
   return {
     setSeaColor: (color) => sea.material.color.set(color),

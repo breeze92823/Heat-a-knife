@@ -1,0 +1,844 @@
+/* Gameplay HUD (hud.js). Classes are prefixed hk- (src/ui/ uses kx-). */
+.hk-root {
+  --hk-top: 10px;
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --u: clamp(0.72rem, 1.05vmin + 0.45rem, 1.05rem);
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-weight: 700;
+  color: #fff;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hk-root * {
+  box-sizing: border-box;
+  touch-action: manipulation;
+}
+.hk-root svg {
+  display: block;
+}
+/* Chunky outlined text,
+like a game sign. */
+.hk-root .ol,
+.hk-objective,
+.hk-mult,
+.hk-heat b,
+.hk-bar span,
+.hk-slice-btn,
+.hk-toggle span,
+.hk-pass span,
+.hk-pass small,
+.hk-pop,
+.hk-announce,
+.hk-prompt .name,
+.hk-win-head span,
+.hk-pack b {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.22em #1a1020;
+  text-shadow: 0 0.12em 0 #1a1020;
+  letter-spacing: 0.01em;
+}
+.hk-btn {
+  pointer-events: auto;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.hk-btn:active {
+  transform: translateY(2px) scale(0.98);
+}
+kbd {
+  display: inline-block;
+  margin-left: 0.5em;
+  padding: 0 0.35em;
+  border-radius: 0.3em;
+  background: rgba(0, 0, 0, 0.3);
+  font: 600 0.75em 'Fredoka', sans-serif;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+}
+body.touch-ui kbd {
+  display: none;
+}
+
+/* --- Top centre ------------------------------------------------------------------ */
+.hk-top {
+  position: absolute;
+  top: calc(var(--hk-top) + var(--safe-t));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92vw, 720px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.hk-objective {
+  display: none;
+  padding: 0.25em 1.4em;
+  font-size: calc(var(--u) * 2.1);
+  background: linear-gradient(90deg, transparent, rgba(20, 16, 40, 0.55) 18%, rgba(20, 16, 40, 0.55) 82%, transparent);
+  white-space: nowrap;
+}
+.hk-objective.on {
+  display: block;
+  animation: hk-pop-in 0.35s ease-out;
+}
+.hk-announce {
+  --c: #ffd23a;
+  font-size: calc(var(--u) * 1.25);
+  color: var(--c);
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity 0.3s, transform 0.3s;
+  text-align: center;
+  padding: 0.15em 0.8em;
+  background: rgba(20, 16, 40, 0.5);
+  border-radius: 0.6em;
+}
+.hk-announce.on {
+  opacity: 1;
+  transform: none;
+}
+.hk-toasts {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.hk-toast {
+  padding: 0.35em 1em;
+  border-radius: 0.8em;
+  font-size: var(--u);
+  background: rgba(20, 16, 40, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  animation: hk-pop-in 0.25s ease-out;
+  transition: opacity 0.4s, transform 0.4s;
+}
+.hk-toast.good {
+  background: rgba(30, 140, 60, 0.9);
+}
+.hk-toast.bad {
+  background: rgba(190, 30, 40, 0.9);
+}
+.hk-toast.out {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+/* --- Bottom centre ----------------------------------------------------------------- */
+.hk-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-b) + clamp(8px, 2vh, 18px));
+  transform: translateX(-50%);
+  width: min(56vw, 640px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.hk-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.4em;
+}
+.hk-heat {
+  display: flex;
+  align-items: center;
+  gap: 0.2em;
+  font-size: calc(var(--u) * 2.3);
+}
+.hk-heat svg {
+  width: 1.15em;
+  height: 1.15em;
+  filter: drop-shadow(0 2px 0 #1a1020);
+}
+.hk-mult {
+  font-size: calc(var(--u) * 2);
+  color: #ffd23a;
+}
+.hk-bar {
+  pointer-events: auto;
+  position: relative;
+  height: calc(var(--u) * 3);
+  border: 3px solid #1a1020;
+  border-radius: 0.5em;
+  background: rgba(30, 30, 44, 0.85);
+  overflow: hidden;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+  padding: 0;
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.35), 0 3px 0 rgba(0, 0, 0, 0.3);
+}
+.hk-bar .fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 0.25s ease-out;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.08) 0 22px, transparent 22px 40px), linear-gradient(#ff6a5a, #e02a2a 55%, #b81a1a);
+}
+.hk-bar span {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: calc(var(--u) * 1.6);
+  white-space: nowrap;
+}
+.hk-bar .lvl {
+  left: 0.6em;
+}
+.hk-bar .num {
+  right: 0.6em;
+  font-size: calc(var(--u) * 1.3);
+}
+.hk-bar .up {
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #ffe45a;
+  display: none;
+  font-size: calc(var(--u) * 1.8);
+}
+.hk-bar.ready {
+  cursor: pointer;
+  border-color: #fff;
+  animation: hk-glow 0.9s ease-in-out infinite;
+}
+.hk-bar.ready .fill {
+  background: linear-gradient(#ffb0a0, #ff5a4a 55%, #e02a2a);
+}
+.hk-bar.ready .up {
+  display: block;
+}
+.hk-toggle {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  cursor: pointer;
+  font-size: calc(var(--u) * 1.5);
+}
+.hk-toggle svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+.hk-toggle i {
+  position: relative;
+  width: 2.6em;
+  height: 1.4em;
+  border-radius: 1em;
+  background: #ff3a6a;
+  border: 3px solid #1a1020;
+  transition: background 0.2s;
+}
+.hk-toggle i::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0.12em;
+  width: 1.05em;
+  height: 1.05em;
+  border-radius: 50%;
+  background: #fff;
+  transform: translateY(-50%);
+  transition: left 0.2s;
+}
+.hk-toggle.on i {
+  background: #3adb5a;
+}
+.hk-toggle.on i::after {
+  left: calc(100% - 1.17em);
+}
+.hk-toggle.small {
+  font-size: calc(var(--u) * 1.15);
+}
+.hk-toggle.locked {
+  opacity: 0.75;
+}
+
+.hk-slice {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.in-slice .hk-slice {
+  display: flex;
+}
+.hk-slice-btn {
+  font-size: calc(var(--u) * 3.6);
+  padding: 0.12em 1.1em;
+  border-radius: 0.3em;
+  background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.07) 0 14px, transparent 14px 28px), linear-gradient(#a8ff4a, #4ad81a);
+  border: 4px solid #1a1020;
+  box-shadow: inset 0 -0.18em 0 #2a9a10, 0 0.12em 0 #1a1020;
+}
+.hk-slice-btn.hit {
+  animation: hk-hit 0.25s ease-out;
+}
+.hk-packs {
+  display: none;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.in-slice .hk-packs {
+  display: grid;
+}
+.hk-pack {
+  --c: #2ab8ff;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 0.2em;
+  padding: 0.2em 0.3em;
+  border-radius: 0.4em;
+  border: 3px solid #1a1020;
+  background: linear-gradient(color-mix(in srgb, var(--c), white 25%), var(--c));
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25);
+}
+.hk-pack svg {
+  width: 1.4em;
+  height: 1.4em;
+}
+.hk-pack b {
+  font-size: calc(var(--u) * 1.3);
+}
+.hk-pack small {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  justify-content: center;
+  font-size: calc(var(--u) * 0.85);
+  color: #fff;
+}
+.hk-pack small svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+
+/* Knife prompt + egg panel (cards above the bar). */
+.hk-prompt {
+  pointer-events: auto;
+  display: none;
+  align-self: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0.5em 1em 0.7em;
+  margin-bottom: 6px;
+  border-radius: 0.9em;
+  background: rgba(24, 18, 44, 0.88);
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  animation: hk-pop-in 0.2s ease-out;
+}
+.hk-prompt.on {
+  display: flex;
+}
+.hk-prompt .name {
+  font-size: calc(var(--u) * 1.7);
+}
+.hk-prompt .info {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  font-weight: 600;
+  font-size: var(--u);
+  color: #ffd8b0;
+}
+.hk-prompt .info svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+.hk-buy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25em;
+  min-height: 44px;
+  padding: 0.3em 1.1em;
+  border-radius: 0.6em;
+  font-size: calc(var(--u) * 1.15);
+  background: linear-gradient(#7aff5a, #2ec81a);
+  border: 3px solid #1a1020;
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25);
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.18em #1a1020;
+}
+.hk-buy svg {
+  width: 1.3em;
+  height: 1.3em;
+}
+.hk-buy.alt {
+  background: linear-gradient(#ffd85a, #ffa21a);
+}
+.hk-buy.poor {
+  background: linear-gradient(#b0b0c0, #7a7a8a);
+}
+.hk-buy.done {
+  background: linear-gradient(#ffe45a, #e8b21a);
+}
+
+/* --- Right column -------------------------------------------------------------------- */
+.hk-right {
+  position: absolute;
+  right: calc(var(--safe-r) + clamp(6px, 1.4vw, 18px));
+  top: 50%;
+  transform: translateY(-55%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(6px, 1.2vh, 12px);
+}
+.hk-pass {
+  --size: clamp(58px, 11vmin, 104px);
+  position: relative;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 0.6em;
+  border: 3px solid #1a1020;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 0.3em;
+  box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.25), 0 3px 0 rgba(0, 0, 0, 0.3);
+}
+.hk-pass.teal {
+  background: linear-gradient(#5affd0, #1ac0a0);
+}
+.hk-pass.gold {
+  background: linear-gradient(#fff07a, #ffc21a);
+}
+.hk-pass .ico {
+  position: absolute;
+  top: 6%;
+  width: 62%;
+  height: 62%;
+}
+.hk-pass .ico svg {
+  width: 100%;
+  height: 100%;
+}
+.hk-pass .ico em {
+  position: absolute;
+  left: -18%;
+  top: -12%;
+  font-style: normal;
+  font-size: calc(var(--size) * 0.3);
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.2em #1a1020;
+  z-index: 1;
+}
+.hk-pass span {
+  position: relative;
+  font-size: calc(var(--size) * 0.17);
+  white-space: nowrap;
+}
+.hk-pass small {
+  position: absolute;
+  bottom: -1.1em;
+  display: flex;
+  align-items: center;
+  font-size: calc(var(--size) * 0.17);
+  color: #ffd23a;
+}
+.hk-pass small svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+.hk-pass.owned small {
+  display: none;
+}
+.hk-pass.teal.owned::after {
+  content: 'OFF';
+  position: absolute;
+  bottom: -1.2em;
+  font-size: calc(var(--size) * 0.16);
+  color: #ff6a6a;
+  -webkit-text-stroke: 0.2em #1a1020;
+  paint-order: stroke fill;
+}
+.hk-pass.teal.owned.active::after {
+  content: 'ON';
+  color: #6aff7a;
+}
+.hk-pass.gold.owned::after {
+  content: 'OWNED';
+  position: absolute;
+  bottom: -1.2em;
+  font-size: calc(var(--size) * 0.15);
+  color: #6aff7a;
+  -webkit-text-stroke: 0.2em #1a1020;
+  paint-order: stroke fill;
+}
+.hk-round {
+  width: 44px;
+  height: 44px;
+  margin-top: 1.4em;
+  padding: 8px;
+  border-radius: 50%;
+  background: rgba(20, 16, 40, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.4);
+}
+
+/* --- Heating at a station ---------------------------------------------------------- */
+.hk-leave-row {
+  display: none;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+.heating .hk-leave-row {
+  display: flex;
+  animation: hk-pop-in 0.25s ease-out;
+}
+.hk-leave {
+  min-height: 44px;
+  font-size: calc(var(--u) * 2);
+  padding: 0.1em 1.2em;
+  border-radius: 0.3em;
+  background: linear-gradient(#ff8a7a, #f2483a 55%, #d42a22);
+  border: 3px solid #1a1020;
+  outline: 3px solid rgba(255, 255, 255, 0.9);
+  outline-offset: -6px;
+  box-shadow: inset 0 -0.16em 0 #a81a14, 0 0.12em 0 #1a1020;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.2em #1a1020;
+  text-shadow: 0 0.1em 0 #1a1020;
+}
+.hk-leave kbd {
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+}
+/* The heat readout flickers and the bar burns while the knife is in the fire. */
+.heating .hk-heat svg {
+  animation: hk-flicker 0.42s ease-in-out infinite alternate;
+  transform-origin: 50% 90%;
+}
+.heating .hk-heat b {
+  color: #fff4d0;
+}
+.hk-heat.hk-bump b {
+  display: inline-block;
+}
+.heating .hk-bar {
+  border-color: #3a0a0a;
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.35), 0 3px 0 rgba(0, 0, 0, 0.3), 0 0 14px 2px rgba(255, 110, 30, 0.55);
+}
+.heating .hk-bar .fill {
+  background: repeating-linear-gradient(115deg, rgba(255, 255, 255, 0.13) 0 16px, transparent 16px 34px), linear-gradient(#ffb04a, #ff4a1a 55%, #c81a0a);
+  background-size: 74px 100%, 100% 100%;
+  animation: hk-burn 0.7s linear infinite;
+}
+.heating .hk-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0 40%, rgba(255, 240, 200, 0.35) 50%, transparent 60% 100%);
+  background-size: 220% 100%;
+  animation: hk-sheen 1.6s ease-in-out infinite;
+  mix-blend-mode: screen;
+}
+.heating .hk-bar.ready .fill {
+  background: linear-gradient(#ffd0a0, #ff7a3a 55%, #e83a1a);
+  animation: none;
+}
+.hk-pop.heat {
+  display: flex;
+  align-items: center;
+  gap: 0.12em;
+  font-size: calc(var(--u) * 2.1);
+  color: #ffe9b0 !important;
+}
+.hk-pop.heat svg {
+  width: 1.25em;
+  height: 1.25em;
+  filter: drop-shadow(0 2px 0 #1a1020);
+  animation: hk-flicker 0.3s ease-in-out infinite alternate;
+  transform-origin: 50% 90%;
+}
+.hk-pop.heat span {
+  display: inline-block;
+  animation: hk-heat-pop 0.32s cubic-bezier(0.3, 1.8, 0.5, 1);
+}
+@keyframes hk-flicker {
+  from {
+    transform: scale(1, 1) rotate(-4deg);
+  }
+  to {
+    transform: scale(0.94, 1.1) rotate(4deg);
+  }
+}
+@keyframes hk-burn {
+  to {
+    background-position: 74px 0, 0 0;
+  }
+}
+@keyframes hk-sheen {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -20% 0;
+  }
+}
+@keyframes hk-heat-pop {
+  from {
+    transform: scale(0.3);
+  }
+}
+.kx-reduced .heating .hk-heat svg,
+.kx-reduced .heating .hk-bar .fill,
+.kx-reduced .heating .hk-bar::after,
+.kx-reduced .hk-pop.heat svg,
+.kx-reduced .hk-pop.heat span {
+  animation: none;
+}
+
+/* --- Popups ---------------------------------------------------------------------------- */
+.hk-pops {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.hk-pop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: calc(var(--u) * 1.6);
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+.hk-pop.big {
+  font-size: calc(var(--u) * 2.6);
+}
+.hk-fly {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  transition: transform 0.6s cubic-bezier(0.5, -0.3, 0.7, 1), opacity 0.6s;
+  filter: drop-shadow(0 2px 0 #1a1020);
+}
+.hk-bump {
+  animation: hk-hit 0.25s ease-out;
+}
+
+/* --- Modal window ------------------------------------------------------------------------- */
+.hk-modal {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 8, 24, 0.45);
+  pointer-events: auto;
+  z-index: 5;
+}
+.hk-modal.on {
+  display: flex;
+}
+.hk-window {
+  --c: #ff4a6a;
+  width: min(94vw, 680px);
+  max-height: min(86dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 1em;
+  border: 4px solid #1a1020;
+  background: #2a2148;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  animation: hk-pop-in 0.22s ease-out;
+}
+.hk-win-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35em 0.5em 0.35em 0.9em;
+  background: linear-gradient(color-mix(in srgb, var(--c), white 20%), var(--c));
+  border-bottom: 4px solid #1a1020;
+  font-size: calc(var(--u) * 2);
+}
+.hk-close {
+  width: 44px;
+  height: 44px;
+  border-radius: 0.5em;
+  background: linear-gradient(#ff6a6a, #e02a3a);
+  border: 3px solid #1a1020;
+  font-size: 1.3rem;
+}
+.hk-win-body {
+  overflow-y: auto;
+  padding: 0.8em;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+.hk-win-body * {
+  touch-action: pan-y;
+}
+.hk-sec {
+  margin: 0.3em 0 0.4em;
+  font-size: calc(var(--u) * 1.2);
+  color: #ffd23a;
+}
+.hk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
+  gap: 8px;
+  margin-bottom: 0.6em;
+}
+.hk-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0.6em;
+  border-radius: 0.8em;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(255, 255, 255, 0.15);
+  text-align: center;
+}
+.hk-card p {
+  margin: 0;
+  font-weight: 500;
+  font-size: calc(var(--u) * 0.85);
+  opacity: 0.85;
+  flex: 1;
+}
+.hk-card.owned {
+  border-color: #3adb5a;
+}
+.hk-potion {
+  width: 42px;
+  height: 42px;
+}
+.hk-note {
+  text-align: center;
+  font-weight: 500;
+  opacity: 0.7;
+  font-size: calc(var(--u) * 0.85);
+}
+
+/* --- Motion -------------------------------------------------------------------------------------- */
+@keyframes hk-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+@keyframes hk-glow {
+  50% {
+    box-shadow: 0 0 18px 4px rgba(255, 220, 80, 0.75), inset 0 -4px 0 rgba(0, 0, 0, 0.35);
+  }
+}
+@keyframes hk-hit {
+  40% {
+    transform: scale(1.12);
+  }
+}
+@keyframes hk-shake {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  25% {
+    transform: rotate(-9deg) translateY(-3px);
+  }
+  75% {
+    transform: rotate(9deg) translateY(-3px);
+  }
+}
+@keyframes hk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hk-reveal {
+  from {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+}
+@keyframes hk-bob {
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+/* --- Small screens ------------------------------------------------------------------------------- */
+/* Phones in portrait: the joystick and jump cluster own the bottom corners, so lift the bar above them. */
+@media (max-width: 640px) {
+  /* The left HUD and Boxity's chat fill the top-left, so the banner moves to the free top-right corner. */
+  .hk-top {
+    left: auto;
+    right: calc(var(--safe-r) + 8px);
+    top: calc(var(--safe-t) + 68px);
+    transform: none;
+    width: min(50vw, 230px);
+    align-items: flex-end;
+  }
+  .hk-objective {
+    font-size: calc(var(--u) * 1.3);
+    white-space: normal;
+    text-align: right;
+    padding: 0.25em 0.6em;
+    border-radius: 0.5em;
+    background: rgba(20, 16, 40, 0.6);
+  }
+  .hk-announce,
+  .hk-toast {
+    font-size: calc(var(--u) * 0.9);
+    text-align: right;
+  }
+  .hk-bottom {
+    width: calc(100vw - 24px);
+  }
+  body.touch-ui .hk-bottom {
+    bottom: calc(var(--safe-b) + clamp(150px, 34vmin, 190px));
+  }
+  .hk-right {
+    top: 38%;
+  }
+}
+/* Phones in landscape: short screen, keep the bottom block compact. */
+@media (max-height: 500px) {
+  .hk-root {
+    --u: clamp(0.62rem, 2.2vh, 0.8rem);
+  }
+  .hk-bottom {
+    width: min(50vw, 460px);
+  }
+  .hk-right {
+    top: 42%;
+  }
+  /* Short screens: SLICE and its toggle share one row; the heat packs stay in the Shop. */
+  .in-slice .hk-slice {
+    flex-direction: row;
+    justify-content: center;
+    gap: 12px;
+  }
+  .hk-slice-btn {
+    font-size: calc(var(--u) * 2.8);
+  }
+  .in-slice .hk-packs {
+    display: none;
+  }
+  .hk-leave {
+    font-size: calc(var(--u) * 1.6);
+    min-height: 40px;
+  }
+}

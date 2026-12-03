@@ -59,6 +59,8 @@ class PlayerAnimator {
     this.resolveState(dt, input)
     this.writePose(dt, input)
     this.blend(dt)
+    // Optional extra layer on top of locomotion (knife hold / slice swing), set by the game.
+    if (this.overlay) this.overlay(this.output, dt)
     this.rig.applyPose(this.output)
     this.applyVisual(dt, input)
   }

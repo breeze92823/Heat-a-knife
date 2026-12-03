@@ -13,6 +13,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   Color,
   FrontSide,
+  Group,
+  Matrix4,
   MeshStandardMaterial,
   NearestFilter,
   NearestMipmapLinearFilter,
@@ -20,6 +22,8 @@ import {
   TextureLoader,
 } from 'three'
 import { MATERIAL_PBR, PLAYER_DIMS, PROPORTIONS, RIG, RIG_HEIGHT, clamp } from '../config.js'
+import { accessorySlots, accessoryUrls, characterMatrix } from '../bloxity.js'
+import { loadBaseCharacter } from './character.js'
 import { AVATAR_SLOTS, assetUrl, composedSkinUrl, describeItem, isEquipped, itemUrls, partUrl, skinUrl } from './cdn.js'
 
 const HAT_LIFT = 0.8
@@ -199,6 +203,124 @@ async function applyItem(root, slot, id) {
   anchor.add(object)
 }
 
+// Hats, hair, masks and back items have fixed local offsets (applyItem above).
+const FIXED = new Set(['hatId', 'hairId', 'maskId', 'backId'])
+
+const originOf = (o) => (Array.isArray(o) ? o : [o?.x ?? 0, o?.y ?? 0, o?.z ?? 0])
+
+// The inverse of a bone's rest transform in model (rig unit) space. `root` must still be in its rest
+// pose: nothing has animated it.
+function restInverse(root, name) {
+  const bone = root.nodes[name]
+  if (!bone) return null
+  root.updateMatrixWorld(true)
+  return new Matrix4().copy(root.matrixWorld).invert().multiply(bone.matrixWorld).invert()
+}
+
+// An accessory's textured mesh. Newer items live in per-item folders a URL pattern doesn't reach, so
+// the catalogue is asked first; `pattern` { mesh, texture } is the fallback. Null when it fails.
+async function loadItem(id, pattern, { catalogue = true } = {}) {
+  const item = catalogue ? await describeItem(id) : null
+  const mesh = assetUrl(item?.assetPaths?.mesh) || pattern?.mesh
+  const textureUrl = assetUrl(item?.assetPaths?.texture) || pattern?.texture
+  if (!mesh) return null
+  try {
+    const object = await objLoader.loadAsync(mesh)
+    const texture = textureUrl ? await textureLoader.loadAsync(textureUrl).then(configureItemTexture, () => null) : null
+    const material = new MeshStandardMaterial(texture ? { map: texture, ...MATERIAL_PBR.PLAYER } : { color: '#cccccc', ...MATERIAL_PBR.PLAYER })
+    object.traverse((o) => {
+      if (!o.isMesh) return
+      o.castShadow = true
+      o.material = material
+    })
+    return object
+  } catch (err) {
+    console.warn('[avatarLoader] accessory failed to load', mesh, err)
+    return null
+  }
+}
+
+function hang(root, object, places) {
+  for (const { bone, local } of places) {
+    const holder = new Group()
+    local.decompose(holder.position, holder.quaternion, holder.scale)
+    holder.add(object.clone())
+    root.nodes[bone].add(holder)
+  }
+}
+
+// The bones a registry slot hangs from; `mirrored` for the second of a pair (a held right hand
+// ships its own already-mirrored file).
+const slotBones = (slot) => [slot.bone, slot.mirrorBone].filter(Boolean).map((bone) => ({ bone, mirrored: bone === slot.mirrorBone && !slot.mirroredFile }))
+
+// restInverse(bone) x mirror x translate(origin), the placement for items authored in the rest pose.
+function restPlace(rest, { bone, mirrored }, origin, scale) {
+  const inverse = restInverse(rest, bone)
+  if (!inverse) return null
+  const local = new Matrix4()
+  if (scale) local.makeScale(...scale)
+  local.multiply(inverse)
+  if (mirrored) local.multiply(new Matrix4().makeScale(-1, 1, 1))
+  return local.multiply(new Matrix4().makeTranslation(...originOf(origin)))
+}
+
+// A bone-attached accessory from the SDK's slot registry on the standard rig.
+async function applyRegistrySlot(root, slot, id) {
+  const places = slotBones(slot)
+    .filter((p) => root.nodes[p.bone])
+    .map((p) => ({ bone: p.bone, local: restPlace(root, p, slot.origin) }))
+  const object = await loadItem(id, accessoryUrls(slot.field, id), { catalogue: !slot.mirroredFile })
+  if (object) hang(root, object, places)
+}
+
+// --- Accessories on a custom character ------------------------------------------------------------
+// Same bones as player.glb but its own joints and mesh: head and torso items are fitted to its head /
+// torso box (the SDK's matrix); hands, shoes and held items (and everything on older characters
+// without that box) use scale(anchor) x player.glb's rest inverse.
+const TRUNK = new Set(['Neck1', 'Spine2', 'Spine1'])
+const HEAD_ITEM = { bone: 'Neck1', origin: [0, 5.6, 0] }
+const CUSTOM_FIXED = [
+  { field: 'hatId', type: 'hats', ...HEAD_ITEM },
+  { field: 'hairId', type: 'hats', ...HEAD_ITEM },
+  { field: 'maskId', type: 'hats', ...HEAD_ITEM },
+  { field: 'backId', type: 'back', bone: 'Spine2', origin: [0, 4.2, 0] },
+]
+
+function anchorScale(character, bone) {
+  const a = character.rig?.anchors?.[bone]
+  const s = typeof a === 'number' ? [a, a, a] : originOf(a?.scale ?? a)
+  return s.every((v) => Number.isFinite(v) && v > 0) ? s : null
+}
+
+export async function attachCustomAccessories(root, equipped, character) {
+  if (!root || !equipped) return
+  try {
+    const rest = await loadBaseCharacter() // player.glb in its rest pose, only measured
+    const slots = [...CUSTOM_FIXED, ...(accessorySlots() ?? []).filter((s) => !FIXED.has(s.field))]
+    await Promise.all(
+      slots.filter((slot) => isEquipped(equipped[slot.field])).map(async (slot) => {
+        const id = equipped[slot.field]
+        const places = slotBones(slot)
+          .filter((p) => root.nodes[p.bone])
+          .map((p) => {
+            const fit = TRUNK.has(p.bone) ? characterMatrix(character, p.bone) : null
+            const local = fit
+              ? new Matrix4().fromArray(fit).multiply(new Matrix4().makeTranslation(...originOf(slot.origin)))
+              : restPlace(rest, p, slot.origin, anchorScale(character, p.bone))
+            return local && { bone: p.bone, local }
+          })
+          .filter(Boolean)
+        if (!places.length) return
+        const pattern = slot.type && CUSTOM_FIXED.includes(slot) ? itemUrls(slot, id) : accessoryUrls(slot.field, id)
+        const object = await loadItem(id, pattern, { catalogue: !slot.mirroredFile })
+        if (object) hang(root, object, places)
+      }),
+    )
+  } catch (err) {
+    console.warn('[avatarLoader] dressing a custom character failed', err)
+  }
+}
+
 // A hat can insist on a head ('-1' = the stock one) because it is modelled
 // around it; a custom head would poke through. The portal applies this when
 // the hat is equipped, but looks reaching us another way (e.g. a remote
@@ -224,12 +346,17 @@ export async function attachEquippedAccessories(root, equipped, { signal, skinTe
     if (signal?.aborted) return
     await applySkin(root, equipped, skinTextureUrl)
     if (signal?.aborted) return
-    // Slots load in parallel; each one swallows its own failure.
-    await Promise.all(
-      AVATAR_SLOTS.filter((slot) => isEquipped(equipped[slot.key])).map((slot) =>
+    // Slots load in parallel; each one swallows its own failure. With the SDK's registry, it covers
+    // every accessory but the fixed-offset ones (including slots added after this build).
+    const registry = accessorySlots()
+    const ours = AVATAR_SLOTS.filter((slot) => !registry || slot.kind === 'part' || FIXED.has(slot.key))
+    const extra = (registry ?? []).filter((slot) => !FIXED.has(slot.field))
+    await Promise.all([
+      ...ours.filter((slot) => isEquipped(equipped[slot.key])).map((slot) =>
         slot.kind === 'part' ? applyPart(root, slot, equipped[slot.key]) : applyItem(root, slot, equipped[slot.key]),
       ),
-    )
+      ...extra.filter((slot) => isEquipped(equipped[slot.field])).map((slot) => applyRegistrySlot(root, slot, equipped[slot.field])),
+    ])
   } catch (err) {
     console.warn('[avatarLoader] equipping avatar failed', err)
   }
