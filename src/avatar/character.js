@@ -128,6 +128,39 @@ export function buildDefaultCharacter() {
   return root
 }
 
+// A fresh copy of a loaded rig file, ready for the animator.
+function prepare(gltf) {
+  const root = cloneSkeleton(gltf.scene)
+  root.name = 'character'
+  root.traverse((o) => {
+    if (o.isMesh || o.isSkinnedMesh) {
+      o.castShadow = true
+      o.frustumCulled = false
+    }
+  })
+  root.animations = gltf.animations || []
+  root.nodes = {}
+  root.traverse((o) => {
+    if (o.name) root.nodes[o.name] = o
+  })
+  root.scale.setScalar(PLAYER_DIMS.height / RIG_HEIGHT)
+  return root
+}
+
+// A player-uploaded custom character (same bones as player.glb, its own mesh). Loaded once per URL;
+// null when it fails.
+const customs = new Map()
+export async function loadCharacterModel(url) {
+  try {
+    if (!customs.has(url)) customs.set(url, new GLTFLoader().loadAsync(url))
+    return prepare(await customs.get(url))
+  } catch (err) {
+    customs.delete(url)
+    console.warn('[character] custom character failed to load', err)
+    return null
+  }
+}
+
 // The shared Bloxity default character, bundled in public/avatars/player.glb
 // so it never depends on the CDN. Same return shape as buildDefaultCharacter().
 // Falls back to the procedural character if the file fails to load.
@@ -135,22 +168,7 @@ let basePromise = null
 export async function loadBaseCharacter() {
   try {
     basePromise ||= new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}avatars/player.glb`)
-    const gltf = await basePromise
-    const root = cloneSkeleton(gltf.scene)
-    root.name = 'character'
-    root.traverse((o) => {
-      if (o.isMesh || o.isSkinnedMesh) {
-        o.castShadow = true
-        o.frustumCulled = false
-      }
-    })
-    root.animations = gltf.animations || []
-    root.nodes = {}
-    root.traverse((o) => {
-      if (o.name) root.nodes[o.name] = o
-    })
-    root.scale.setScalar(PLAYER_DIMS.height / RIG_HEIGHT)
-    return root
+    return prepare(await basePromise)
   } catch (err) {
     basePromise = null
     console.warn('[defaultCharacter] player.glb failed to load, using procedural character', err)

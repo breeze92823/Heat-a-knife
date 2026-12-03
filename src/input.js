@@ -22,6 +22,12 @@ let orbiting = false // right-drag fallback where pointer lock is refused
 let canvas = null
 const touch = { x: 0, z: 0, sprint: false }
 
+// While gate() is true (the intro cutscene) keys, look and zoom are ignored; Esc still opens the menu.
+let gate = null
+export function setInputGate(fn) {
+  gate = fn
+}
+
 export const isLocked = () => !!canvas && document.pointerLockElement === canvas
 // Pointer lock can reject (sandboxed frame, post-Escape cooldown); that is not a fault.
 export function requestLock() {
@@ -69,9 +75,13 @@ export function install(showMenu, canvasEl) {
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
     if (e.repeat) return
     if (e.code === 'Escape') {
-      showMenu()
+      // The first Esc only frees the cursor (browsers usually do that themselves
+      // and never deliver the key); the portal menu opens on the next one.
+      if (isLocked()) document.exitPointerLock()
+      else showMenu()
       return
     }
+    if (gate?.()) return
     held.add(e.code)
     if (e.code === 'Space') inputState.jump = true
     keyActions.get(e.code)?.()
@@ -84,19 +94,18 @@ export function install(showMenu, canvasEl) {
   window.addEventListener('pointerdown', (e) => {
     const onWorld = e.target === canvas
     if (e.button === 2 && !isLocked()) orbiting = true
-    if (e.button === 0 && onWorld && e.pointerType === 'mouse') {
-      // A click on the world takes the cursor (Esc gives it back; never on touch: there is no
-      // cursor), also mid-race, where the click is a boost tap too. Until the lock lands (or where
-      // it is refused) the drag turns the camera instead.
-      requestLock()
-      if (!isLocked()) orbiting = true
+    // Clicking the world grabs the cursor for mouse look; until the lock is granted
+    // (or where it is refused) dragging turns the camera.
+    if (e.button === 0 && onWorld && e.pointerType === 'mouse' && !isLocked()) {
+      orbiting = true
+      if (!gate?.()) requestLock()
     }
   })
   window.addEventListener('pointerup', (e) => {
     if (e.button === 0 || e.button === 2) orbiting = false
   })
   window.addEventListener('pointermove', (e) => {
-    if (!orbiting && !isLocked()) return
+    if ((!orbiting && !isLocked()) || gate?.()) return
     inputState.look.dx += e.movementX || 0
     inputState.look.dy += e.movementY || 0
   })
@@ -106,6 +115,7 @@ export function install(showMenu, canvasEl) {
     (e) => {
       if (e.target !== canvas) return
       e.preventDefault()
+      if (gate?.()) return
       inputState.zoom += e.deltaY * (NOTCH_PER_DELTA[e.deltaMode] ?? NOTCH_PER_DELTA[0])
     },
     { passive: false },

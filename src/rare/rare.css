@@ -1,0 +1,294 @@
+/* Rare Slice cutscene overlay (hkr- prefix): letterbox bars, the climbing "1/N" counter, the
+   tier reveal, the tint, the result card, the skip button, and the luck meter under SLICE!. */
+body.hkr-cine .hk-bottom,
+body.hkr-cine .hk-right,
+body.hkr-cine .hk-top,
+body.hkr-cine .kx-root,
+body.hkr-cine .touch-root {
+  visibility: hidden !important;
+}
+
+.hkr {
+  --c: #ff4a2a;
+  --l: #ffd23a;
+  --tint: #ff2a00;
+  --bar: clamp(36px, 11dvh, 120px);
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: none;
+  font-family: Fredoka, 'Arial Black', sans-serif;
+  font-weight: 700;
+  color: #fff;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+.hkr-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--bar);
+  background: #000;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.hkr-bar.top {
+  top: 0;
+  transform: translateY(-101%);
+}
+.hkr-bar.bottom {
+  bottom: 0;
+  transform: translateY(101%);
+}
+.hkr.bars .hkr-bar {
+  transform: none;
+}
+.hkr-flash {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: #fffbe8;
+  mix-blend-mode: screen;
+}
+.hkr-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 50%, rgba(0, 0, 20, 0.55) 100%);
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.hkr.bars .hkr-vignette {
+  opacity: 1;
+}
+/* The reveal floods the screen with the tier's colour (the sky goes red for a Titan). */
+.hkr-tint {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 60%, color-mix(in srgb, var(--tint) 20%, transparent) 0%, color-mix(in srgb, var(--tint) 55%, transparent) 100%);
+  mix-blend-mode: hard-light;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.hkr.tinted .hkr-tint {
+  opacity: 1;
+}
+.hkr.dim .hkr-tint {
+  opacity: 0.35;
+  transition: opacity 1.2s;
+}
+
+/* Outlined text: the stroke is a ::before copy under the fill. The .hkr-o itself must not be a
+   stacking context (no isolation / filter / transform on it), or the stroke paints over a
+   gradient fill: its parents (all transformed) are the contexts instead. */
+.hkr-o {
+  position: relative;
+  display: inline-block;
+  white-space: pre;
+}
+.hkr-o::before {
+  content: attr(data-t);
+  position: absolute;
+  inset: 0;
+  -webkit-text-stroke: 0.22em #0c0a24;
+  color: #0c0a24;
+  z-index: -1;
+  text-shadow: 0 0.09em 0 #0c0a24;
+}
+
+/* --- The "1/N" counter (blue, as it climbs) --- */
+.hkr-count {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  font-size: clamp(60px, 15vw, 170px);
+  line-height: 1;
+  transform: translate(-50%, -50%) scale(0.6);
+  opacity: 0;
+  transition: opacity 0.2s, transform 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+  filter: drop-shadow(0 0 0.12em rgba(60, 140, 255, 0.6));
+}
+.hkr-count.on {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.hkr-count .hkr-o {
+  color: transparent;
+  background: linear-gradient(180deg, #e8f6ff 0%, #6ad0ff 30%, #2a7aff 65%, #3a3ae0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.hkr-count.pop {
+  animation: hkr-pop 0.4s cubic-bezier(0.3, 1.8, 0.5, 1);
+}
+.hkr-count.shake {
+  animation: hkr-shake 0.08s linear infinite;
+}
+@keyframes hkr-pop {
+  0% { transform: translate(-50%, -50%) scale(1.28); }
+  100% { transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes hkr-shake {
+  0% { transform: translate(calc(-50% + 0.02em), calc(-50% - 0.015em)); }
+  50% { transform: translate(calc(-50% - 0.02em), calc(-50% + 0.02em)); }
+  100% { transform: translate(calc(-50% + 0.015em), -50%); }
+}
+
+/* --- Reveal: the tier name and its odds --- */
+.hkr-reveal {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  text-align: center;
+  transform: translate(-50%, -50%) scale(2.2);
+  opacity: 0;
+  transition: opacity 0.15s, transform 0.45s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+.hkr-reveal.on {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.hkr-reveal h1 {
+  margin: 0;
+  font-size: clamp(44px, 11vw, 150px);
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+.hkr-reveal h1 .hkr-o,
+.hkr-result h2 .hkr-o {
+  color: transparent;
+  background: linear-gradient(180deg, #ffffff 0%, var(--l) 35%, var(--c) 80%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.hkr-reveal h1,
+.hkr-result h2 {
+  filter: drop-shadow(0 0 0.18em var(--c));
+}
+.hkr-reveal p {
+  margin: 0.15em 0 0;
+  font-size: clamp(28px, 6vw, 80px);
+  line-height: 1;
+  color: #fff;
+}
+.hkr-reveal.on h1 {
+  animation: hkr-throb 0.6s ease-in-out infinite alternate;
+}
+@keyframes hkr-throb {
+  from { transform: scale(1); }
+  to { transform: scale(1.06); }
+}
+
+/* --- Result card --- */
+.hkr-result {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  text-align: center;
+  transform: translate(-50%, -50%) scale(0.5);
+  opacity: 0;
+  transition: opacity 0.25s, transform 0.4s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.hkr-result.on {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.hkr-result h2 {
+  margin: 0;
+  font-size: clamp(34px, 7.5vw, 96px);
+  line-height: 1;
+}
+.hkr-result .sum {
+  margin-top: 0.1em;
+  font-size: clamp(36px, 8vw, 104px);
+  line-height: 1.05;
+  color: #ffe14a;
+}
+.hkr-result .tags {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1em;
+  margin-top: 0.2em;
+  font-size: clamp(18px, 3.4vw, 40px);
+}
+.hkr-result .tags em.new {
+  font-size: 0.75em;
+}
+.hkr-result .tags em {
+  font-style: normal;
+  color: var(--k);
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.2em #0c0a24;
+  text-shadow: 0 0.1em 0 #0c0a24;
+}
+
+/* --- Skip --- */
+.hkr-skip {
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 3vw);
+  bottom: calc(var(--bar) * 0.5 - 22px);
+  min-height: 44px;
+  padding: 0 0.6em;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: clamp(18px, 2.6vw, 34px);
+  color: #fff;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.18em #000;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.hkr-skip.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* --- Luck meter (appended inside .hk-slice, under the SLICE! button) --- */
+.hkr-luck {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-family: Fredoka, 'Arial Black', sans-serif;
+  font-weight: 700;
+  font-size: clamp(11px, 1.5vw, 15px);
+  color: #b8ffa8;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 0.25em #1a1020;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.hkr-luck i {
+  display: block;
+  width: clamp(120px, 18vw, 200px);
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(20, 16, 40, 0.7);
+  border: 2px solid #1a1020;
+  overflow: hidden;
+}
+.hkr-luck b {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #4ab8ff, #d070ff, #ff4a2a);
+  transform-origin: left;
+}
+@media (max-width: 700px), (max-height: 500px) {
+  .hkr-luck {
+    font-size: 11px;
+  }
+  .hkr-luck i {
+    width: 110px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hkr-count.shake,
+  .hkr-reveal.on h1 {
+    animation: none;
+  }
+}

@@ -2,7 +2,10 @@
 // here may throw when the SDK is missing: a blocked sdk.bloxity.io leaves the
 // game fully playable on the default avatar and keyboard controls.
 // Docs: https://docs.bloxity.io/#html5
-import { GAME_SLUG, GAME_TITLE, SETTINGS, DEV_MODE, coerceSetting } from './config.js'
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { AD_SCREENS, GAME_SLUG, GAME_TITLE, LEADERBOARDS, SETTINGS, DEV_MODE, coerceSetting } from './config.js'
+import { boxityEnv } from './boxityEnv.js'
 
 export function sdk() {
   if (DEV_MODE) return null
@@ -24,6 +27,10 @@ const proportionListeners = new Set()
 const authListeners = new Set()
 const settingListeners = new Set()
 const respawnListeners = new Set()
+const adBreakListeners = new Set()
+const emoteListeners = new Set()
+const chatListeners = new Set()
+const pointerLockListeners = new Set()
 const unsubscribers = []
 
 function emit(listeners, ...args) {
@@ -56,10 +63,48 @@ export function onSetting(fn) {
   settingListeners.add(fn)
   return () => settingListeners.delete(fn)
 }
+// A game-side override of a portal setting (Settings > Low Effects forces graphics_quality 'Low').
+// While set, listeners get the override instead of the portal's value; undefined clears it.
+const overrides = {}
+export function overrideSetting(key, value) {
+  if (value === undefined) delete overrides[key]
+  else overrides[key] = value
+  emit(settingListeners, key, overrides[key] ?? settings[key])
+}
 // The portal's own pause-menu "Respawn" button.
 export function onRespawnRequest(fn) {
   respawnListeners.add(fn)
   return () => respawnListeners.delete(fn)
+}
+
+// fn(playing) around every ad break (platform midrolls included): pause and mute meanwhile.
+export function onAdBreak(fn) {
+  adBreakListeners.add(fn)
+  return () => adBreakListeners.delete(fn)
+}
+// fn(emoteId) when the player picks one in the portal's wheel, fn('') when they take it off.
+export function onEmote(fn) {
+  emoteListeners.add(fn)
+  return () => emoteListeners.delete(fn)
+}
+// fn(message) for every chat message in this room: Boxity draws the chat, the game the bubbles.
+export function onChat(fn) {
+  chatListeners.add(fn)
+  return () => chatListeners.delete(fn)
+}
+export function onPointerLock(fn) {
+  pointerLockListeners.add(fn)
+  return () => pointerLockListeners.delete(fn)
+}
+
+// One optional SDK feature: an SDK without it, or a throwing call, costs only that feature.
+function optional(fn) {
+  try {
+    const off = fn()
+    if (typeof off === 'function') unsubscribers.push(off)
+  } catch (err) {
+    console.warn('[bloxity] feature unavailable', err)
+  }
 }
 
 // --- Auth ---------------------------------------------------------------
@@ -112,13 +157,7 @@ export function getPfp() {
   const raw = authState.user?.pfp || authState.guest?.pfp
   if (typeof raw !== 'string' || !raw) return ''
   try {
-    let base = 'https://static.bloxity.io'
-    try {
-      base = sdk()?.environment?.()?.staticUrl || base
-    } catch {
-      // Older SDK builds have no environment().
-    }
-    const url = new URL(raw, base)
+    const url = new URL(raw, boxityEnv().staticUrl)
     return /^https?:$/.test(url.protocol) ? url.href : ''
   } catch {
     return ''
@@ -142,8 +181,14 @@ export function init() {
   }
 
   try {
-    const onLocalhost = /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
-    SDK.init(onLocalhost ? { gameSlug: GAME_SLUG, portalUrl: 'https://bloxity.io' } : { gameSlug: GAME_SLUG })
+    SDK.init({ gameSlug: GAME_SLUG }) // the SDK learns its environment itself
+    // Announced at once: Boxity decides what to show as soon as the game is up.
+    optional(() => SDK.game.registerFeature('emotes'))
+    optional(() => SDK.ads.onBreakStart(() => emit(adBreakListeners, true)))
+    optional(() => SDK.ads.onBreakEnd(() => emit(adBreakListeners, false)))
+    optional(() => SDK.ads.declareScreens(AD_SCREENS))
+    optional(() => SDK.leaderboard.define(LEADERBOARDS)) // also shows the toolbar's trophy button
+    optional(() => SDK.chat.onMessage((message) => emit(chatListeners, message)))
     SDK.game.loadingStep(`Loading ${GAME_TITLE}`)
 
     for (const key of Object.keys(SETTINGS)) {
@@ -151,7 +196,7 @@ export function init() {
         const next = coerceSetting(key, raw)
         if (settings[key] === next) return
         settings[key] = next
-        emit(settingListeners, key, next)
+        emit(settingListeners, key, overrides[key] ?? next)
       })
       if (typeof off === 'function') unsubscribers.push(off)
     }
@@ -178,8 +223,11 @@ export function init() {
     }
 
     unsubscribers.push(
-      SDK.player.onEvent((event) => {
+      SDK.player.onEvent((event, data) => {
         if (event === 'respawn_request') emit(respawnListeners)
+        else if (event === 'play_emote') emit(emoteListeners, String(data ?? ''))
+        else if (event === 'stop_emote') emit(emoteListeners, '')
+        else if (event === 'pointer_lock_changed') emit(pointerLockListeners, !!data)
       }),
     )
 
@@ -371,13 +419,154 @@ function estimatedReservedAreas(w, h) {
   ]
 }
 
-export function requestFullscreen(on) {
+// The signed-in player's token, which the game server verifies (never trusted from the id alone).
+export function getToken() {
   try {
-    const SDK = sdk()
-    if (!SDK) return
-    if (on) SDK.portal.requestFullscreen()
-    else SDK.portal.exitFullscreen()
+    return sdk()?.auth.getToken() || ''
+  } catch {
+    return ''
+  }
+}
+
+// --- Looks ----------------------------------------------------------------------------------------
+// What this player wears (signed in or guest): { equipped, proportions, outfit }, null without the SDK.
+export function localLook() {
+  // A guest's saved look travels with the guest identity.
+  const equipped = latestEquipped ?? (authState.user ? null : authState.guest?.avatar) ?? getEquippedAvatar()
+  if (!equipped) return null
+  let outfit = ''
+  try {
+    outfit = sdk()?.avatar.getOutfitKey?.() || ''
+  } catch {
+    // Older SDK: dressed by hand.
+  }
+  return { equipped, proportions: getProportions(), outfit }
+}
+export function getSkinTextureUrlFor(equipped) {
+  try {
+    return sdk()?.avatar.getSkinTextureUrlFor?.(equipped) || null
+  } catch {
+    return null
+  }
+}
+// A player-uploaded custom character ({ glbUrl }), or null.
+export async function getCharacterFor(equipped) {
+  try {
+    return (await sdk()?.avatar.getCharacterFor?.(equipped)) ?? null
+  } catch {
+    return null
+  }
+}
+// The platform character kit: dresses our player.glb rig from an outfit key. Null when Bloxity has
+// it off or it can't draw this look (the caller dresses the rig by hand).
+export async function dressRig(root, outfitKey) {
+  try {
+    return (await sdk()?.character?.dress({ THREE, GLTFLoader, root, outfitKey, proportions: 'game' })) ?? null
+  } catch {
+    return null
+  }
+}
+// Bone-attached accessory slots, so one Bloxity adds later still shows up.
+export function accessorySlots() {
+  try {
+    const slots = sdk()?.avatar.getAccessorySlots?.()
+    return Array.isArray(slots) && slots.length ? slots : null
+  } catch {
+    return null
+  }
+}
+export function accessoryUrls(field, id) {
+  try {
+    return sdk()?.avatar.getAccessoryUrls(field, id) ?? null
+  } catch {
+    return null
+  }
+}
+
+// --- Ads --------------------------------------------------------------------------------------------
+export function adsAvailable() {
+  try {
+    return !!sdk()?.ads?.isAvailable()
+  } catch {
+    return false
+  }
+}
+// Resolves { status, rewardToken? }; only 'completed' earns anything.
+export async function showRewarded(placement) {
+  try {
+    return (await sdk()?.ads?.showRewarded(placement)) ?? { status: 'disabled' }
+  } catch {
+    return { status: 'error' }
+  }
+}
+// Reports the screen now showing ('' = one without banners).
+export function showScreen(type) {
+  try {
+    if (type) sdk()?.ads?.screen(type)
+    else sdk()?.ads?.hideScreen()
   } catch {
     // Ignore.
+  }
+}
+
+// Where a hat or a torso item sits on a custom character's own head / torso (16 numbers), null for
+// older characters.
+export function characterMatrix(character, bone) {
+  try {
+    return sdk()?.avatar.characterAccessoryMatrix?.(character, bone) ?? null
+  } catch {
+    return null
+  }
+}
+
+// --- Friends ------------------------------------------------------------------------------------------
+// Boxity draws the friends and invite buttons itself (Platform UI rules), so the game has none: it
+// reads the list to mark friends in the world. Invites go to the room last reported (updateRoom).
+export async function getFriends() {
+  try {
+    const list = await sdk()?.social.getFriends()
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+export async function inviteFriend(userId) {
+  try {
+    return !!(await sdk()?.social.inviteFriend(userId))
+  } catch {
+    return false
+  }
+}
+export async function sendFriendRequest(userId) {
+  try {
+    return (await sdk()?.social.sendFriendRequest(userId)) ?? { success: false }
+  } catch (err) {
+    return { success: false, error: String(err?.message ?? err) }
+  }
+}
+export function inviteLink() {
+  try {
+    return sdk()?.social.getInviteFriendsLink() || ''
+  } catch {
+    return ''
+  }
+}
+
+// --- Other players ------------------------------------------------------------------------------------
+// The portal toasts these only for the player's friends. `joined`: arrived after us.
+export function announcePlayer(username, joined) {
+  try {
+    if (joined) sdk()?.game.playerJoined(username)
+    else sdk()?.game.playerInRoom(username)
+  } catch {
+    // Ignore.
+  }
+}
+export function chatBubble(target, message) {
+  try {
+    const chat = sdk()?.chat
+    chat?.attachBubble(THREE, target, chat.bubbleText(message))
+  } catch {
+    // Cosmetic.
   }
 }
